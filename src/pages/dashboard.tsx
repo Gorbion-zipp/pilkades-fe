@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/loading-state'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { useAuth, type Voter } from '@/context/auth-context'
 import api, { getErrorMessage } from '@/lib/api'
@@ -6,7 +7,6 @@ import {
     CheckCircle2,
     Clock,
     CreditCard,
-    Loader2,
     LogOut,
     MapPin,
     UserCircle2,
@@ -143,9 +143,7 @@ export default function DashboardPage() {
                         )}
 
                         {loadingBallots ? (
-                            <div className="flex items-center justify-center py-6 text-xs text-slate-400">
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Memeriksa pemilihan aktif...
-                            </div>
+                            <LoadingState variant="inline" label="Memeriksa pemilihan aktif..." />
                         ) : ballots.length === 0 ? (
                             <div className="mt-3 rounded-2xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500 dark:border-slate-800">
                                 Belum ada pemilihan yang sedang dibuka untuk wilayah Anda saat ini.

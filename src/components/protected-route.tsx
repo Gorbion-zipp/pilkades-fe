@@ -1,5 +1,5 @@
+import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/context/auth-context'
-import { Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 
@@ -12,11 +12,7 @@ export function ProtectedRoute({ role, children }: ProtectedRouteProps) {
     const { user, loading } = useAuth()
 
     if (loading) {
-        return (
-            <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
-                <Loader2 className="h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
-            </div>
-        )
+        return <LoadingState variant="fullscreen" label="Memeriksa sesi login..." sublabel="Mohon tunggu sebentar" />
     }
 
     if (!user) {

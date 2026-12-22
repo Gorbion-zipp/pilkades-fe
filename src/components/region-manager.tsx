@@ -1,7 +1,7 @@
 import { ConfirmModal } from '@/components/confirm-modal'
 import api, { getErrorMessage } from '@/lib/api'
 import { REGION_LEVEL_LABELS, type RegionItem, type RegionLevel } from '@/lib/regions'
-import { Building2, ChevronRight, Home, Landmark, Loader2, MapPin, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Building2, ChevronRight, Home, Landmark, Loader2, MapPin, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 
 interface RegionManagerProps {
@@ -31,6 +31,22 @@ export function RegionManager({ regions, onChanged, onNotice }: RegionManagerPro
 
     const [deleteTarget, setDeleteTarget] = useState<RegionItem | null>(null)
     const [deleteError, setDeleteError] = useState('')
+    const [deleting, setDeleting] = useState(false)
+    const [syncingApi, setSyncingApi] = useState(false)
+
+    const handleSyncBaliApi = async () => {
+        setDeleteError('')
+        setSyncingApi(true)
+        try {
+            const res = await api.post<{ message: string }>('/admin/regions/sync-bali')
+            onNotice(res.data.message)
+            await onChanged()
+        } catch (err) {
+            setDeleteError(getErrorMessage(err, 'Gagal menyinkronkan wilayah Bali dari API.'))
+        } finally {
+            setSyncingApi(false)
+        }
+    }
 
     const kabupatens = regions.filter((r) => r.level === 'kabupaten')
     const kecamatans = selectedKabId ? regions.filter((r) => r.level === 'kecamatan' && r.parent_id === selectedKabId) : []
@@ -97,8 +113,8 @@ export function RegionManager({ regions, onChanged, onNotice }: RegionManagerPro
     const handleDelete = async () => {
         if (!deleteTarget) return
         const target = deleteTarget
-        setDeleteTarget(null)
         setDeleteError('')
+        setDeleting(true)
 
         try {
             const res = await api.delete(`/admin/regions/${target.id}`)
@@ -116,6 +132,9 @@ export function RegionManager({ regions, onChanged, onNotice }: RegionManagerPro
             await onChanged()
         } catch (err) {
             setDeleteError(getErrorMessage(err, 'Gagal menghapus wilayah.'))
+        } finally {
+            setDeleting(false)
+            setDeleteTarget(null)
         }
     }
 
@@ -252,6 +271,16 @@ export function RegionManager({ regions, onChanged, onNotice }: RegionManagerPro
                     <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
                         {regions.filter((r) => r.level === 'banjar').length} Banjar
                     </span>
+                    <button
+                        type="button"
+                        disabled={syncingApi}
+                        onClick={handleSyncBaliApi}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-blue-500 disabled:opacity-60"
+                        title="Tarik otomatis 9 Kab/Kota, 57 Kecamatan, dan seluruh Desa/Kelurahan se-Bali dari API Kemendagri (Emsifa)"
+                    >
+                        {syncingApi ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                        <span>{syncingApi ? 'Menyinkronkan...' : 'Sinkron Desa se-Bali (API)'}</span>
+                    </button>
                 </div>
             </div>
 
@@ -415,6 +444,7 @@ export function RegionManager({ regions, onChanged, onNotice }: RegionManagerPro
                     title={`Hapus ${REGION_LEVEL_LABELS[deleteTarget.level]}`}
                     message={`Apakah Anda yakin ingin menghapus "${deleteTarget.name}"? Wilayah tidak dapat dihapus jika masih memiliki sub-wilayah atau DPT terdaftar.`}
                     tone="danger"
+                    loading={deleting}
                     onCancel={() => setDeleteTarget(null)}
                     onConfirm={handleDelete}
                 />

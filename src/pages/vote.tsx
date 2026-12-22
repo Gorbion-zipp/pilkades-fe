@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/loading-state'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { useAuth } from '@/context/auth-context'
 import api, { getErrorMessage } from '@/lib/api'
@@ -169,9 +170,10 @@ export default function VotePage() {
                 )}
 
                 {loading && (
-                    <div className="flex justify-center py-12">
-                        <Loader2 className="h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
-                    </div>
+                    <LoadingState
+                        label="Memuat surat suara..."
+                        sublabel="Menyiapkan daftar pasangan calon untuk bilik suara Anda"
+                    />
                 )}
 
                 {!loading && candidates.length === 0 && (

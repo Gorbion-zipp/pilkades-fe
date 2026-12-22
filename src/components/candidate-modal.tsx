@@ -1,8 +1,20 @@
 import { RichTextEditor } from '@/components/rich-text-editor'
-import api, { getValidationErrors } from '@/lib/api'
-import { type PositionType } from '@/lib/elections'
+import api, { getErrorMessage, getValidationErrors } from '@/lib/api'
+import { type ElectionItem, type PositionType } from '@/lib/elections'
 import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
+
+export interface CandidateElectionInfo {
+    id: string
+    name: string
+    position_type: PositionType
+    position_label: string
+    region_name?: string | null
+    dapil_name?: string | null
+    period_id?: string
+    period_name?: string | null
+    period_year?: number | null
+}
 
 export interface Candidate {
     id: string
@@ -14,17 +26,26 @@ export interface Candidate {
     vision_mission: string | null
     photo_url: string | null
     votes: number
+    election?: CandidateElectionInfo | null
+}
+
+export type ElectionOption = ElectionItem & {
+    period_name?: string | null
+    period_year?: number | null
 }
 
 interface CandidateModalProps {
     candidate: Candidate | null
     electionId?: string
     positionType?: PositionType
+    elections?: ElectionOption[]
     onClose: () => void
     onSaved: () => void
 }
 
-export function CandidateModal({ candidate, electionId, positionType, onClose, onSaved }: CandidateModalProps) {
+export function CandidateModal({ candidate, electionId, positionType, elections, onClose, onSaved }: CandidateModalProps) {
+    const initialElectionId = electionId ?? candidate?.election_id ?? (elections?.[0]?.id ?? '')
+    const [selectedElectionId, setSelectedElectionId] = useState(initialElectionId)
     const [candidateNumber, setCandidateNumber] = useState(candidate?.candidate_number ?? '')
     const [name, setName] = useState(candidate?.name ?? '')
     const [viceName, setViceName] = useState(candidate?.vice_name ?? '')
@@ -33,18 +54,24 @@ export function CandidateModal({ candidate, electionId, positionType, onClose, o
     const [photo, setPhoto] = useState<File | null>(null)
 
     const [errors, setErrors] = useState<Record<string, string>>({})
+    const [generalError, setGeneralError] = useState('')
     const [saving, setSaving] = useState(false)
 
-    const isBupatiOrLegacy = !positionType || positionType === 'bupati'
-    const isDprd = positionType === 'dprd_kabkota'
+    const activeElection = elections?.find((el) => el.id === selectedElectionId) ?? null
+    const effectivePositionType: PositionType | undefined =
+        activeElection?.position_type ?? positionType ?? candidate?.election?.position_type
+
+    const isBupatiOrLegacy = !effectivePositionType || effectivePositionType === 'bupati'
+    const isDprd = effectivePositionType === 'dprd_kabkota'
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         setErrors({})
+        setGeneralError('')
         setSaving(true)
 
         const form = new FormData()
-        const targetElectionId = electionId ?? candidate?.election_id
+        const targetElectionId = elections ? selectedElectionId : (electionId ?? candidate?.election_id)
         if (targetElectionId) {
             form.append('election_id', targetElectionId)
         }
@@ -68,7 +95,11 @@ export function CandidateModal({ candidate, electionId, positionType, onClose, o
             onSaved()
             onClose()
         } catch (error) {
-            setErrors(getValidationErrors(error))
+            const fieldErrors = getValidationErrors(error)
+            setErrors(fieldErrors)
+            if (Object.keys(fieldErrors).length === 0) {
+                setGeneralError(getErrorMessage(error, 'Gagal menyimpan data paslon.'))
+            }
         } finally {
             setSaving(false)
         }
@@ -79,7 +110,36 @@ export function CandidateModal({ candidate, electionId, positionType, onClose, o
             <div className="my-auto w-full max-w-2xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
                 <h3 className="mb-4 text-lg font-bold text-slate-900 dark:text-white">{candidate ? 'Edit Data Paslon' : 'Tambah Paslon Baru'}</h3>
 
+                {generalError && (
+                    <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                        {generalError}
+                    </div>
+                )}
+
                 <form onSubmit={handleSubmit} className="space-y-4">
+                    {elections && elections.length > 0 && (
+                        <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                                Pemilihan Tujuan (Jabatan &amp; Lokasi)
+                            </label>
+                            <select
+                                required
+                                value={selectedElectionId}
+                                onChange={(e) => setSelectedElectionId(e.target.value)}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950"
+                            >
+                                <option value="">-- Pilih Acara Pemilihan &amp; Lokasi --</option>
+                                {elections.map((el) => (
+                                    <option key={el.id} value={el.id}>
+                                        {el.name} — {el.position_label} ({el.dapil_name || el.region_name || 'Wilayah'})
+                                        {el.period_year ? ` [${el.period_year}]` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {errors.election_id && <p className="mt-1 text-[10px] text-rose-500">{errors.election_id}</p>}
+                        </div>
+                    )}
+
                     <div>
                         <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">Nomor Urut Paslon</label>
                         <input
@@ -96,11 +156,11 @@ export function CandidateModal({ candidate, electionId, positionType, onClose, o
                     <div className={`grid grid-cols-1 gap-4 ${isBupatiOrLegacy || isDprd ? 'sm:grid-cols-2' : ''}`}>
                         <div>
                             <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                                {positionType === 'perbekel'
-                                    ? 'Nama Calon Perbekel'
+                                {effectivePositionType === 'perbekel'
+                                    ? 'Nama Calon Perbekel / Kepala Desa'
                                     : isDprd
                                       ? 'Nama Caleg DPRD'
-                                      : 'Nama Calon Ketua'}
+                                      : 'Nama Calon Bupati / Wali Kota'}
                             </label>
                             <input
                                 type="text"

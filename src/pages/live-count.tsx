@@ -1,10 +1,18 @@
+import { LoadingState } from '@/components/loading-state'
 import { ThemeToggle } from '@/components/theme-toggle'
 import api, { getErrorMessage } from '@/lib/api'
-import { type ElectionItem, type ElectionPeriodItem, type ElectionRoundItem } from '@/lib/elections'
-import { ArrowLeft, Award, BarChart3, CheckCircle2, Clock, Loader2, Users } from 'lucide-react'
+import {
+    type ElectionItem,
+    type ElectionPeriodItem,
+    type ElectionRoundItem,
+    POSITION_LABELS,
+    type PositionType,
+    ROUND_STATUS_LABELS,
+} from '@/lib/elections'
+import { AlertTriangle, ArrowLeft, Award, CheckCircle2, Clock, MapPin, PieChart as PieChartIcon, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 
 interface ChartRow {
     id: string
@@ -25,12 +33,85 @@ interface Stats {
     percentage: number
 }
 
-const BAR_COLORS = ['#2563eb', '#4f46e5', '#0891b2', '#7c3aed', '#0d9488']
+const PIE_COLORS = [
+    '#3b82f6', // blue-500
+    '#8b5cf6', // violet-500
+    '#06b6d4', // cyan-500
+    '#f59e0b', // amber-500
+    '#10b981', // emerald-500
+    '#ef4444', // red-500
+    '#ec4899', // pink-500
+    '#f97316', // orange-500
+    '#14b8a6', // teal-500
+    '#6366f1', // indigo-500
+]
+
+// Custom label that shows percentage inside each slice
+function renderPieLabel(props: any) {
+    const { cx, cy, midAngle, innerRadius, outerRadius, percent } = props
+    if (!percent || percent < 0.05) return null // skip tiny slices
+    const RADIAN = Math.PI / 180
+    const radius = innerRadius + (outerRadius - innerRadius) * 0.5
+    const x = cx + radius * Math.cos(-midAngle * RADIAN)
+    const y = cy + radius * Math.sin(-midAngle * RADIAN)
+
+    return (
+        <text
+            x={x}
+            y={y}
+            fill="white"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={13}
+            fontWeight={700}
+        >
+            {`${(percent * 100).toFixed(0)}%`}
+        </text>
+    )
+}
+
+// Custom tooltip for pie chart
+function PieTooltipContent({ active, payload }: any) {
+    if (!active || !payload?.length) return null
+    const row = payload[0].payload as ChartRow
+    const share = payload[0].payload._share as number
+
+    return (
+        <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900">
+            <p className="font-bold text-slate-900 dark:text-white">
+                No. {row.candidate_number} — {row.name}
+                {row.vice_name ? ` & ${row.vice_name}` : ''}
+            </p>
+            {row.party_name && (
+                <p className="text-[11px] text-indigo-600 dark:text-indigo-400">{row.party_name}</p>
+            )}
+            <p className="mt-1 text-slate-600 dark:text-slate-300">
+                <span className="font-bold">{row.votes.toLocaleString('id-ID')}</span> suara ({share}%)
+            </p>
+        </div>
+    )
+}
+
+// Participation donut tooltip
+function ParticipationTooltipContent({ active, payload }: any) {
+    if (!active || !payload?.length) return null
+    const d = payload[0].payload
+
+    return (
+        <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900">
+            <p className="font-bold text-slate-900 dark:text-white">{d.label}</p>
+            <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                <span className="font-bold">{d.value.toLocaleString('id-ID')}</span> pemilih
+            </p>
+        </div>
+    )
+}
 
 export default function LiveCountPage() {
     const [periods, setPeriods] = useState<ElectionPeriodItem[]>([])
     const [elections, setElections] = useState<ElectionItem[]>([])
     const [selectedPeriodId, setSelectedPeriodId] = useState('')
+    const [selectedPositionFilter, setSelectedPositionFilter] = useState<'' | PositionType>('')
     const [selectedElectionId, setSelectedElectionId] = useState('')
     const [selectedRoundId, setSelectedRoundId] = useState('')
     const [selectedElection, setSelectedElection] = useState<ElectionItem | null>(null)
@@ -91,8 +172,27 @@ export default function LiveCountPage() {
         return () => clearInterval(timer)
     }, [fetchLiveCount, selectedPeriodId, selectedElectionId, selectedRoundId])
 
+    const filteredElections = selectedPositionFilter
+        ? elections.filter((el) => el.position_type === selectedPositionFilter)
+        : elections
+    const noElectionForFilter = !loading && periods.length > 0 && filteredElections.length === 0
+
     const totalVotes = chartData.reduce((sum, row) => sum + row.votes, 0)
     const roundsForElection = selectedElection?.rounds ?? []
+
+    // Pie data with computed share
+    const pieData = chartData.map((row) => ({
+        ...row,
+        _share: totalVotes > 0 ? Math.round((row.votes / totalVotes) * 100) : 0,
+    }))
+
+    // Participation donut data
+    const participationData = stats
+        ? [
+              { label: 'Sudah Memilih', value: stats.total_voted, color: '#10b981' },
+              { label: 'Belum Memilih', value: stats.total_unvoted, color: '#94a3b8' },
+          ]
+        : []
 
     return (
         <div className="flex min-h-screen flex-col justify-between bg-slate-50 text-slate-900 transition-colors duration-300 dark:bg-slate-950 dark:text-slate-100">
@@ -118,9 +218,9 @@ export default function LiveCountPage() {
             </header>
 
             <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-6 py-8">
-                {/* Filter Berjenjang: Periode -> Pemilihan -> Putaran */}
+                {/* Filter Berjenjang: Periode -> Jabatan -> Pemilihan & Lokasi -> Putaran */}
                 {periods.length > 0 && (
-                    <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
                         <div>
                             <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
                                 Periode Pemilihan
@@ -128,7 +228,9 @@ export default function LiveCountPage() {
                             <select
                                 value={selectedPeriodId}
                                 onChange={(e) => {
+                                    setLoading(true)
                                     setSelectedPeriodId(e.target.value)
+                                    setSelectedPositionFilter('')
                                     setSelectedElectionId('')
                                     setSelectedRoundId('')
                                 }}
@@ -144,22 +246,52 @@ export default function LiveCountPage() {
 
                         <div>
                             <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                Acara Pemilihan
+                                Jabatan
+                            </label>
+                            <select
+                                value={selectedPositionFilter}
+                                onChange={(e) => {
+                                    const pos = e.target.value as '' | PositionType
+                                    setSelectedPositionFilter(pos)
+                                    const matching = pos ? elections.filter((el) => el.position_type === pos) : elections
+                                    if (matching.length > 0) {
+                                        setLoading(true)
+                                        setSelectedElectionId(matching[0].id)
+                                        setSelectedRoundId('')
+                                    } else {
+                                        setSelectedElectionId('')
+                                        setSelectedRoundId('')
+                                    }
+                                }}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold dark:border-slate-800 dark:bg-slate-950"
+                            >
+                                <option value="">Semua Jabatan</option>
+                                <option value="bupati">{POSITION_LABELS.bupati}</option>
+                                <option value="dprd_kabkota">{POSITION_LABELS.dprd_kabkota}</option>
+                                <option value="perbekel">{POSITION_LABELS.perbekel}</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                Pemilihan &amp; Lokasi
                             </label>
                             <select
                                 value={selectedElectionId}
                                 onChange={(e) => {
+                                    setLoading(true)
                                     setSelectedElectionId(e.target.value)
                                     setSelectedRoundId('')
                                 }}
-                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold dark:border-slate-800 dark:bg-slate-950"
+                                disabled={filteredElections.length === 0}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold disabled:opacity-60 dark:border-slate-800 dark:bg-slate-950"
                             >
-                                {elections.length === 0 ? (
+                                {filteredElections.length === 0 ? (
                                     <option value="">-- Tidak ada pemilihan --</option>
                                 ) : (
-                                    elections.map((el) => (
+                                    filteredElections.map((el) => (
                                         <option key={el.id} value={el.id}>
-                                            {el.name} ({el.position_label})
+                                            {el.name} — {el.dapil_name || el.region_name || el.position_label}
                                         </option>
                                     ))
                                 )}
@@ -172,13 +304,16 @@ export default function LiveCountPage() {
                             </label>
                             <select
                                 value={selectedRoundId}
-                                onChange={(e) => setSelectedRoundId(e.target.value)}
-                                disabled={roundsForElection.length === 0}
-                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold dark:border-slate-800 dark:bg-slate-950"
+                                onChange={(e) => {
+                                    setLoading(true)
+                                    setSelectedRoundId(e.target.value)
+                                }}
+                                disabled={roundsForElection.length === 0 || noElectionForFilter}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold disabled:opacity-60 dark:border-slate-800 dark:bg-slate-950"
                             >
                                 {roundsForElection.map((r) => (
                                     <option key={r.id} value={r.id}>
-                                        Putaran {r.round_number} ({r.status})
+                                        Putaran {r.round_number} ({ROUND_STATUS_LABELS[r.status]})
                                     </option>
                                 ))}
                             </select>
@@ -193,67 +328,128 @@ export default function LiveCountPage() {
                 )}
 
                 {loading && (
-                    <div className="flex justify-center py-16">
-                        <Loader2 className="h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
+                    <LoadingState
+                        label="Memuat hasil perolehan suara..."
+                        sublabel="Menghitung data suara masuk secara real-time"
+                    />
+                )}
+
+                {!loading && noElectionForFilter && (
+                    <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
+                        <MapPin className="mx-auto h-8 w-8 text-slate-400" />
+                        <p className="mt-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+                            Belum ada acara pemilihan untuk filter ini
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                            Pilih jabatan lain atau tambahkan acara pemilihan pada periode ini melalui Panel Admin.
+                        </p>
                     </div>
                 )}
 
-                {stats && (
+                {!loading && !noElectionForFilter && stats && (
                     <>
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                            <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-600 dark:text-blue-400">
-                                    <Users className="h-6 w-6" />
+                        {/* Stats Cards + Participation Donut */}
+                        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                            {/* Left: Stats cards */}
+                            <div className="grid grid-cols-2 gap-4 lg:col-span-2">
+                                <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                                    <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-600 dark:text-blue-400">
+                                        <Users className="h-6 w-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                                            Total DPT
+                                        </p>
+                                        <h3 className="mt-0.5 text-2xl font-black text-slate-900 dark:text-white">
+                                            {stats.total_dpt.toLocaleString('id-ID')}
+                                        </h3>
+                                    </div>
                                 </div>
-                                <div>
-                                    <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                                        Total DPT
-                                    </p>
-                                    <h3 className="mt-0.5 text-2xl font-black text-slate-900 dark:text-white">
-                                        {stats.total_dpt}
-                                    </h3>
+
+                                <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                                    <div className="rounded-2xl bg-emerald-500/10 p-3 text-emerald-600 dark:text-emerald-400">
+                                        <CheckCircle2 className="h-6 w-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                                            Sudah Memilih
+                                        </p>
+                                        <h3 className="mt-0.5 text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                                            {stats.total_voted.toLocaleString('id-ID')}
+                                        </h3>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                                    <div className="rounded-2xl bg-amber-500/10 p-3 text-amber-600 dark:text-amber-400">
+                                        <Clock className="h-6 w-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                                            Belum Memilih
+                                        </p>
+                                        <h3 className="mt-0.5 text-2xl font-black text-amber-600 dark:text-amber-400">
+                                            {stats.total_unvoted.toLocaleString('id-ID')}
+                                        </h3>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                                    <div className="rounded-2xl bg-indigo-500/10 p-3 text-indigo-600 dark:text-indigo-400">
+                                        <PieChartIcon className="h-6 w-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                                            Partisipasi
+                                        </p>
+                                        <h3 className="mt-0.5 text-2xl font-black text-indigo-600 dark:text-indigo-400">
+                                            {stats.percentage}%
+                                        </h3>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                <div className="rounded-2xl bg-emerald-500/10 p-3 text-emerald-600 dark:text-emerald-400">
-                                    <CheckCircle2 className="h-6 w-6" />
+                            {/* Right: Participation Donut */}
+                            <div className="flex flex-col items-center justify-center rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                    Tingkat Partisipasi
+                                </p>
+                                <div className="relative h-44 w-44">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <PieChart>
+                                            <Pie
+                                                data={participationData}
+                                                dataKey="value"
+                                                cx="50%"
+                                                cy="50%"
+                                                innerRadius={48}
+                                                outerRadius={72}
+                                                paddingAngle={3}
+                                                strokeWidth={0}
+                                            >
+                                                {participationData.map((d, i) => (
+                                                    <Cell key={i} fill={d.color} />
+                                                ))}
+                                            </Pie>
+                                            <Tooltip content={<ParticipationTooltipContent />} />
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                    {/* Center label */}
+                                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                                        <span className="text-2xl font-black text-slate-900 dark:text-white">
+                                            {stats.percentage}%
+                                        </span>
+                                    </div>
                                 </div>
-                                <div>
-                                    <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                                        Sudah Memilih
-                                    </p>
-                                    <h3 className="mt-0.5 text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                                        {stats.total_voted}
-                                    </h3>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                <div className="rounded-2xl bg-amber-500/10 p-3 text-amber-600 dark:text-amber-400">
-                                    <Clock className="h-6 w-6" />
-                                </div>
-                                <div>
-                                    <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                                        Belum Memilih
-                                    </p>
-                                    <h3 className="mt-0.5 text-2xl font-black text-amber-600 dark:text-amber-400">
-                                        {stats.total_unvoted}
-                                    </h3>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                <div className="rounded-2xl bg-indigo-500/10 p-3 text-indigo-600 dark:text-indigo-400">
-                                    <BarChart3 className="h-6 w-6" />
-                                </div>
-                                <div>
-                                    <p className="text-xs font-medium tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                                        Partisipasi
-                                    </p>
-                                    <h3 className="mt-0.5 text-2xl font-black text-indigo-600 dark:text-indigo-400">
-                                        {stats.percentage}%
-                                    </h3>
+                                <div className="mt-2 flex items-center gap-4 text-[11px]">
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                                        <span className="text-slate-600 dark:text-slate-400">Sudah</span>
+                                    </span>
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="inline-block h-2.5 w-2.5 rounded-full bg-slate-400" />
+                                        <span className="text-slate-600 dark:text-slate-400">Belum</span>
+                                    </span>
                                 </div>
                             </div>
                         </div>
@@ -273,114 +469,155 @@ export default function LiveCountPage() {
                             </div>
                         )}
 
+                        {evaluation?.election_mode === 'single_winner' && evaluation?.needs_runoff && (
+                            <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+                                <AlertTriangle className="h-5 w-5 shrink-0" />
+                                <div>
+                                    <p className="font-bold">
+                                        Belum Memenuhi Ambang Batas ({evaluation.threshold_percent}%) — Lanjut Putaran Berikutnya
+                                    </p>
+                                    <p>
+                                        Belum ada paslon yang mencapai minimal {evaluation.threshold_percent}% suara pada putaran ini.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Pie Chart + Legend Card */}
                         <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                                {selectedElection
-                                    ? `${selectedElection.name} — Putaran ${selectedRound?.round_number ?? 1}`
-                                    : 'Perolehan Suara per Paslon'}
-                            </h2>
-                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                Total {totalVotes} suara masuk
-                            </p>
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                                        {selectedElection
+                                            ? `${selectedElection.name} — Putaran ${selectedRound?.round_number ?? 1}`
+                                            : 'Perolehan Suara per Paslon'}
+                                    </h2>
+                                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                        Total {totalVotes.toLocaleString('id-ID')} suara masuk
+                                    </p>
+                                </div>
+
+                                {selectedElection && (
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                                        <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                                            {selectedElection.position_label}
+                                        </span>
+                                        {(selectedElection.dapil_name || selectedElection.region_name) && (
+                                            <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                                <MapPin className="h-3 w-3" />
+                                                {selectedElection.dapil_name || selectedElection.region_name}
+                                            </span>
+                                        )}
+                                        {selectedRound && (
+                                            <span
+                                                className={`rounded-lg px-2.5 py-1 ${
+                                                    selectedRound.status === 'active'
+                                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                                }`}
+                                            >
+                                                {ROUND_STATUS_LABELS[selectedRound.status]}
+                                            </span>
+                                        )}
+                                        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                            {selectedElection.election_mode === 'multi_seat'
+                                                ? `${selectedElection.seat_count} Kursi`
+                                                : `Ambang Menang ${selectedElection.win_threshold_percent ?? 50}%`}
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
 
                             {chartData.length === 0 ? (
                                 <div className="mt-6 rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
                                     <p className="text-xs text-slate-500 dark:text-slate-400">Belum ada data paslon.</p>
                                 </div>
                             ) : (
-                                <>
-                                    <div className="mt-6 h-72 w-full">
-                                        <ResponsiveContainer width="100%" height="100%">
-                                            <BarChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 8 }}>
-                                                <CartesianGrid
-                                                    strokeDasharray="3 3"
-                                                    stroke="#94a3b8"
-                                                    strokeOpacity={0.2}
-                                                    vertical={false}
-                                                />
-                                                <XAxis
-                                                    dataKey="candidate_number"
-                                                    tickFormatter={(value) => `No. ${value}`}
-                                                    tick={{ fontSize: 12, fill: '#64748b' }}
-                                                    axisLine={false}
-                                                    tickLine={false}
-                                                />
-                                                <YAxis
-                                                    allowDecimals={false}
-                                                    tick={{ fontSize: 12, fill: '#64748b' }}
-                                                    axisLine={false}
-                                                    tickLine={false}
-                                                />
-                                                <Tooltip
-                                                    contentStyle={{
-                                                        borderRadius: '0.75rem',
-                                                        border: '1px solid #e2e8f0',
-                                                        fontSize: '12px',
-                                                    }}
-                                                />
-                                                <Bar dataKey="votes" name="Suara" radius={[8, 8, 0, 0]}>
-                                                    {chartData.map((row, index) => (
-                                                        <Cell
-                                                            key={row.id}
-                                                            fill={BAR_COLORS[index % BAR_COLORS.length]}
-                                                        />
-                                                    ))}
-                                                </Bar>
-                                            </BarChart>
-                                        </ResponsiveContainer>
+                                <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-2">
+                                    {/* Pie Chart */}
+                                    <div className="flex items-center justify-center">
+                                        <div className="h-72 w-72 sm:h-80 sm:w-80">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <PieChart>
+                                                    <Pie
+                                                        data={pieData}
+                                                        dataKey="votes"
+                                                        cx="50%"
+                                                        cy="50%"
+                                                        outerRadius="85%"
+                                                        innerRadius="30%"
+                                                        paddingAngle={2}
+                                                        strokeWidth={2}
+                                                        stroke="#ffffff"
+                                                        label={renderPieLabel}
+                                                        labelLine={false}
+                                                        animationBegin={0}
+                                                        animationDuration={800}
+                                                        animationEasing="ease-out"
+                                                    >
+                                                        {pieData.map((row, index) => (
+                                                            <Cell
+                                                                key={row.id}
+                                                                fill={PIE_COLORS[index % PIE_COLORS.length]}
+                                                                className="drop-shadow-sm transition-opacity hover:opacity-80"
+                                                            />
+                                                        ))}
+                                                    </Pie>
+                                                    <Tooltip content={<PieTooltipContent />} />
+                                                </PieChart>
+                                            </ResponsiveContainer>
+                                        </div>
                                     </div>
 
-                                    <div className="mt-6 space-y-3">
-                                        {chartData.map((row, index) => {
-                                            const share = totalVotes > 0 ? Math.round((row.votes / totalVotes) * 100) : 0
+                                    {/* Legend / detail list */}
+                                    <div className="flex flex-col justify-center space-y-3">
+                                        {pieData.map((row, index) => {
+                                            const color = PIE_COLORS[index % PIE_COLORS.length]
 
                                             return (
                                                 <div
                                                     key={row.id}
-                                                    className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950"
+                                                    className="group flex items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700"
                                                 >
-                                                    <div className="flex items-center justify-between gap-4">
-                                                        <div className="flex min-w-0 items-center gap-3">
-                                                            <span className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-extrabold text-white">
-                                                                {row.candidate_number}
+                                                    {/* Color dot */}
+                                                    <span
+                                                        className="inline-block h-4 w-4 shrink-0 rounded-lg"
+                                                        style={{ backgroundColor: color }}
+                                                    />
+
+                                                    {/* Info */}
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                                                No. {row.candidate_number}
                                                             </span>
-                                                            <div className="min-w-0">
-                                                                <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                                                                    {row.name}
-                                                                    {row.vice_name ? ` & ${row.vice_name}` : ''}
-                                                                </p>
-                                                                {row.party_name && (
-                                                                    <p className="text-[11px] text-indigo-600 dark:text-indigo-400">
-                                                                        {row.party_name}
-                                                                        {row.is_elected ? ' • Kursi Terpilih' : ''}
-                                                                    </p>
-                                                                )}
-                                                            </div>
+                                                            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                                                                {row.name}
+                                                                {row.vice_name ? ` & ${row.vice_name}` : ''}
+                                                            </p>
                                                         </div>
-                                                        <div className="shrink-0 text-right">
-                                                            <span className="text-xl font-black text-slate-900 dark:text-white">
-                                                                {row.votes}
-                                                            </span>
-                                                            <span className="ml-1 text-xs text-slate-500 dark:text-slate-400">
-                                                                ({share}%)
-                                                            </span>
-                                                        </div>
+                                                        {row.party_name && (
+                                                            <p className="mt-0.5 text-[11px] text-indigo-600 dark:text-indigo-400">
+                                                                {row.party_name}
+                                                                {row.is_elected ? ' • Kursi Terpilih' : ''}
+                                                            </p>
+                                                        )}
                                                     </div>
 
-                                                    <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                                                        <div
-                                                            className="h-full rounded-full transition-all duration-500"
-                                                            style={{
-                                                                width: `${share}%`,
-                                                                backgroundColor: BAR_COLORS[index % BAR_COLORS.length],
-                                                            }}
-                                                        />
+                                                    {/* Votes */}
+                                                    <div className="shrink-0 text-right">
+                                                        <span className="text-lg font-black text-slate-900 dark:text-white">
+                                                            {row.votes.toLocaleString('id-ID')}
+                                                        </span>
+                                                        <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                            {row._share}% suara
+                                                        </p>
                                                     </div>
                                                 </div>
                                             )
                                         })}
                                     </div>
-                                </>
+                                </div>
                             )}
                         </div>
 
@@ -392,7 +629,7 @@ export default function LiveCountPage() {
                                         Alokasi Kursi Partai DPRD (Sainte-Laguë — {evaluation.seat_count} Kursi)
                                     </h3>
                                     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                                        {(evaluation.party_results as Array<any>).map((p) => (
+                                        {(evaluation.party_results as Array<any>).map((p: any) => (
                                             <div
                                                 key={p.party_name}
                                                 className="rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs dark:border-slate-800 dark:bg-slate-950"

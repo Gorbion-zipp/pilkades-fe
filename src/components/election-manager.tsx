@@ -1,5 +1,6 @@
 import { CandidateModal, type Candidate } from '@/components/candidate-modal'
 import { ConfirmModal } from '@/components/confirm-modal'
+import { LoadingState } from '@/components/loading-state'
 import api, { getErrorMessage, getValidationErrors } from '@/lib/api'
 import {
     type ElectionItem,
@@ -72,6 +73,10 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     })
     const [electionErrors, setElectionErrors] = useState<Record<string, string>>({})
     const [savingElection, setSavingElection] = useState(false)
+    const [activatingPeriodId, setActivatingPeriodId] = useState<string | null>(null)
+    const [roundActionId, setRoundActionId] = useState<string | null>(null)
+    const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'csv' | null>(null)
+    const [deleting, setDeleting] = useState(false)
 
     // Candidate modal for selected election
     const [candidateModal, setCandidateModal] = useState<{ open: boolean; candidate: Candidate | null }>({
@@ -226,12 +231,15 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     }
 
     const handleActivatePeriod = async (id: string) => {
+        setActivatingPeriodId(id)
         try {
             await api.post(`/admin/periods/${id}/activate`)
             onNotify('Periode pemilihan berhasil diaktifkan.')
             await fetchPeriods(id)
         } catch (err) {
             onError(getErrorMessage(err, 'Gagal mengaktifkan periode.'))
+        } finally {
+            setActivatingPeriodId(null)
         }
     }
 
@@ -284,12 +292,15 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     }
 
     const handleRoundAction = async (roundId: string, action: 'activate' | 'close') => {
+        setRoundActionId(roundId)
         try {
             const { data } = await api.post(`/admin/rounds/${roundId}/${action}`)
             onNotify(data.message || (action === 'activate' ? 'Putaran berhasil diaktifkan.' : 'Putaran berhasil ditutup.'))
             await fetchElections(selectedPeriodId)
         } catch (err) {
             onError(getErrorMessage(err, `Gagal ${action === 'activate' ? 'mengaktifkan' : 'menutup'} putaran.`))
+        } finally {
+            setRoundActionId(null)
         }
     }
 
@@ -335,6 +346,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     }
 
     const handleDownloadExport = async (election: ElectionItem, roundNumber: number, roundId: string, format: 'xlsx' | 'csv') => {
+        setExportingFormat(format)
         try {
             const response = await api.get(
                 `/admin/export/election/${election.id}?round_id=${roundId}&format=${format}`,
@@ -350,11 +362,14 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
             window.URL.revokeObjectURL(url)
         } catch (err) {
             onError(getErrorMessage(err, 'Gagal mengekspor laporan hasil pemilihan.'))
+        } finally {
+            setExportingFormat(null)
         }
     }
 
     const handleConfirmDelete = async () => {
         if (!pendingDelete) return
+        setDeleting(true)
         try {
             if (pendingDelete.type === 'period') {
                 await api.delete(`/admin/periods/${pendingDelete.id}`)
@@ -379,6 +394,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
         } catch (err) {
             onError(getErrorMessage(err, 'Gagal menghapus data.'))
         } finally {
+            setDeleting(false)
             setPendingDelete(null)
         }
     }
@@ -395,11 +411,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     const selectedPeriod = periods.find((p) => p.id === selectedPeriodId) ?? null
 
     if (loading) {
-        return (
-            <div className="flex items-center justify-center py-16 text-slate-400">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Memuat periode &amp; pemilihan...
-            </div>
-        )
+        return <LoadingState label="Memuat periode & pemilihan..." sublabel="Mengambil daftar periode aktif dan arsip" />
     }
 
     return (
@@ -479,10 +491,16 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                             {selectedPeriod.status !== 'active' && (
                                 <button
                                     type="button"
+                                    disabled={activatingPeriodId === selectedPeriod.id}
                                     onClick={() => handleActivatePeriod(selectedPeriod.id)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
                                 >
-                                    <CheckCircle2 className="h-3 w-3" /> Aktifkan Periode
+                                    {activatingPeriodId === selectedPeriod.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                        <CheckCircle2 className="h-3 w-3" />
+                                    )}
+                                    {activatingPeriodId === selectedPeriod.id ? 'Mengaktifkan...' : 'Aktifkan Periode'}
                                 </button>
                             )}
                             <button
@@ -634,23 +652,35 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                                         {latestRound.status === 'draft' && (
                                                             <button
                                                                 type="button"
+                                                                disabled={roundActionId === latestRound.id}
                                                                 onClick={() =>
                                                                     handleRoundAction(latestRound.id, 'activate')
                                                                 }
-                                                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                                                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
                                                             >
-                                                                <Play className="h-3 w-3" /> Aktifkan Putaran
+                                                                {roundActionId === latestRound.id ? (
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                ) : (
+                                                                    <Play className="h-3 w-3" />
+                                                                )}
+                                                                {roundActionId === latestRound.id ? 'Mengaktifkan...' : 'Aktifkan Putaran'}
                                                             </button>
                                                         )}
                                                         {latestRound.status === 'active' && (
                                                             <button
                                                                 type="button"
+                                                                disabled={roundActionId === latestRound.id}
                                                                 onClick={() =>
                                                                     handleRoundAction(latestRound.id, 'close')
                                                                 }
-                                                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
+                                                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-60"
                                                             >
-                                                                <Square className="h-3 w-3" /> Tutup Putaran
+                                                                {roundActionId === latestRound.id ? (
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                ) : (
+                                                                    <Square className="h-3 w-3" />
+                                                                )}
+                                                                {roundActionId === latestRound.id ? 'Menutup...' : 'Tutup Putaran'}
                                                             </button>
                                                         )}
                                                         {latestRound.status !== 'draft' && (
@@ -700,9 +730,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                     </div>
 
                                     {loadingCandidates ? (
-                                        <div className="flex items-center justify-center py-8 text-xs text-slate-400">
-                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Memuat paslon...
-                                        </div>
+                                        <LoadingState variant="inline" label="Memuat daftar paslon..." />
                                     ) : electionCandidates.length === 0 ? (
                                         <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400 dark:border-slate-800">
                                             Belum ada paslon/caleg terdaftar.
@@ -1131,9 +1159,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                         </div>
 
                         {evalModal.loading || !evalModal.data ? (
-                            <div className="flex items-center justify-center py-12 text-xs text-slate-400">
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Menghitung hasil...
-                            </div>
+                            <LoadingState variant="inline" label="Menghitung perolehan & ambang batas..." />
                         ) : (
                             <div className="space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 p-3.5 text-xs dark:bg-slate-950">
@@ -1265,6 +1291,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                 <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
                                     <button
                                         type="button"
+                                        disabled={exportingFormat !== null}
                                         onClick={() =>
                                             handleDownloadExport(
                                                 evalModal.election!,
@@ -1273,12 +1300,18 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                                 'xlsx',
                                             )
                                         }
-                                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
                                     >
-                                        <Download className="h-3.5 w-3.5" /> Export Excel (.xlsx)
+                                        {exportingFormat === 'xlsx' ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                            <Download className="h-3.5 w-3.5" />
+                                        )}
+                                        {exportingFormat === 'xlsx' ? 'Mengekspor...' : 'Export Excel (.xlsx)'}
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={exportingFormat !== null}
                                         onClick={() =>
                                             handleDownloadExport(
                                                 evalModal.election!,
@@ -1287,9 +1320,14 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                                 'csv',
                                             )
                                         }
-                                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                                     >
-                                        <Download className="h-3.5 w-3.5" /> Export CSV
+                                        {exportingFormat === 'csv' ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                            <Download className="h-3.5 w-3.5" />
+                                        )}
+                                        {exportingFormat === 'csv' ? 'Mengekspor...' : 'Export CSV'}
                                     </button>
                                 </div>
                             </div>
@@ -1304,6 +1342,7 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                     title={`Hapus ${pendingDelete.type === 'period' ? 'Periode' : pendingDelete.type === 'election' ? 'Pemilihan' : 'Paslon'}?`}
                     message={`Yakin ingin menghapus "${pendingDelete.name}"?`}
                     tone="danger"
+                    loading={deleting}
                     onCancel={() => setPendingDelete(null)}
                     onConfirm={handleConfirmDelete}
                 />
