@@ -50,6 +50,14 @@ interface Voter {
     kelurahan_name: string | null
     banjar_name: string | null
     has_voted: boolean
+    ballots?: Array<{
+        election_name: string
+        position_label: string
+        round_number: number
+        candidate_number?: string | null
+        candidate_name?: string | null
+        voted_at?: string
+    }>
 }
 
 interface Stats {
@@ -690,13 +698,14 @@ export default function AdminDashboardPage() {
                                         <th className="px-6 py-4">Tanggal Lahir</th>
                                         <th className="px-6 py-4">Domisili (Banjar / Desa / Kab)</th>
                                         <th className="px-6 py-4">Status Voting</th>
+                                        <th className="px-6 py-4">Pilihan / Riwayat Voting</th>
                                         <th className="px-6 py-4 text-center">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                                     {filteredVoters.length === 0 && (
                                         <tr>
-                                            <td colSpan={6} className="px-6 py-10 text-center text-slate-500 dark:text-slate-400">
+                                            <td colSpan={7} className="px-6 py-10 text-center text-slate-500 dark:text-slate-400">
                                                 {voters.length === 0
                                                     ? 'Belum ada data DPT. Tambahkan manual atau impor dari Excel/CSV.'
                                                     : 'Tidak ada hasil yang cocok.'}
@@ -744,6 +753,28 @@ export default function AdminDashboardPage() {
                                                 >
                                                     {voter.has_voted ? 'Sudah Memilih' : 'Belum Memilih'}
                                                 </span>
+                                            </td>
+                                            <td className="px-6 py-4">
+                                                {voter.ballots && voter.ballots.length > 0 ? (
+                                                    <div className="space-y-1">
+                                                        {voter.ballots.map((b, idx) => (
+                                                            <div key={idx} className="text-[11px]">
+                                                                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                                                    {b.election_name}:
+                                                                </span>{' '}
+                                                                {b.candidate_number ? (
+                                                                    <span className="font-bold text-blue-600 dark:text-blue-400">
+                                                                        No. {b.candidate_number} {b.candidate_name}
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-slate-400">Tercatat memilih</span>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-400">-</span>
+                                                )}
                                             </td>
                                             <td className="flex items-center justify-center gap-2 px-6 py-4">
                                                 {voter.has_voted && (

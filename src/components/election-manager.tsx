@@ -75,8 +75,95 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
     const [savingElection, setSavingElection] = useState(false)
     const [activatingPeriodId, setActivatingPeriodId] = useState<string | null>(null)
     const [roundActionId, setRoundActionId] = useState<string | null>(null)
-    const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'csv' | null>(null)
+    const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'csv' | 'pdf' | null>(null)
+    const [showKopSettings, setShowKopSettings] = useState(false)
+    const [kopForm, setKopForm] = useState({
+        kop_title: 'PANITIA PEMILIHAN DIGITAL WILAYAH BALI',
+        kop_subtitle: 'KABUPATEN / DESA BALI',
+        kop_address: 'Sekretariat Panitia Pemilihan Digital • Provinsi Bali',
+        signer_name: 'Ketua Panitia Pemilihan',
+        signer_role: 'Ketua Panitia Pemilihan',
+        sign_location: 'Bali',
+        stamp_text: 'PANITIA PILKADES',
+    })
+    const [docPreviews, setDocPreviews] = useState<{
+        kop_image_url: string | null
+        template_image_url: string | null
+        stamp_image_url: string | null
+        signature_image_url: string | null
+    }>({
+        kop_image_url: null,
+        template_image_url: null,
+        stamp_image_url: null,
+        signature_image_url: null,
+    })
+    const [docFiles, setDocFiles] = useState<{
+        kop_image: File | null
+        template_image: File | null
+        stamp_image: File | null
+        signature_image: File | null
+    }>({
+        kop_image: null,
+        template_image: null,
+        stamp_image: null,
+        signature_image: null,
+    })
+    const [savingKopSettings, setSavingKopSettings] = useState(false)
     const [deleting, setDeleting] = useState(false)
+
+    const fetchDocumentSettings = async () => {
+        try {
+            const { data } = await api.get('/admin/document-settings')
+            if (data.settings) {
+                setKopForm({
+                    kop_title: data.settings.kop_title ?? '',
+                    kop_subtitle: data.settings.kop_subtitle ?? '',
+                    kop_address: data.settings.kop_address ?? '',
+                    signer_name: data.settings.signer_name ?? '',
+                    signer_role: data.settings.signer_role ?? '',
+                    sign_location: data.settings.sign_location ?? '',
+                    stamp_text: data.settings.stamp_text ?? '',
+                })
+                setDocPreviews({
+                    kop_image_url: data.settings.kop_image_url ?? null,
+                    template_image_url: data.settings.template_image_url ?? null,
+                    stamp_image_url: data.settings.stamp_image_url ?? null,
+                    signature_image_url: data.settings.signature_image_url ?? null,
+                })
+            }
+        } catch {
+            // Gunakan default jika gagal memuat pengaturan
+        }
+    }
+
+    const handleSaveDocumentSettings = async (removeField?: 'remove_kop_image' | 'remove_template_image' | 'remove_stamp_image' | 'remove_signature_image') => {
+        setSavingKopSettings(true)
+        try {
+            const form = new FormData()
+            Object.entries(kopForm).forEach(([k, v]) => form.append(k, v))
+            if (docFiles.kop_image) form.append('kop_image', docFiles.kop_image)
+            if (docFiles.template_image) form.append('template_image', docFiles.template_image)
+            if (docFiles.stamp_image) form.append('stamp_image', docFiles.stamp_image)
+            if (docFiles.signature_image) form.append('signature_image', docFiles.signature_image)
+            if (removeField) form.append(removeField, '1')
+
+            const { data } = await api.post('/admin/document-settings', form)
+            if (data.settings) {
+                setDocPreviews({
+                    kop_image_url: data.settings.kop_image_url ?? null,
+                    template_image_url: data.settings.template_image_url ?? null,
+                    stamp_image_url: data.settings.stamp_image_url ?? null,
+                    signature_image_url: data.settings.signature_image_url ?? null,
+                })
+            }
+            setDocFiles({ kop_image: null, template_image: null, stamp_image: null, signature_image: null })
+            onNotify(data.message || 'Pengaturan desain surat berhasil disimpan.')
+        } catch (err) {
+            onError(getErrorMessage(err, 'Gagal menyimpan pengaturan desain surat.'))
+        } finally {
+            setSavingKopSettings(false)
+        }
+    }
 
     // Candidate modal for selected election
     const [candidateModal, setCandidateModal] = useState<{ open: boolean; candidate: Candidate | null }>({
@@ -345,17 +432,31 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
         }
     }
 
-    const handleDownloadExport = async (election: ElectionItem, roundNumber: number, roundId: string, format: 'xlsx' | 'csv') => {
+    const handleDownloadExport = async (election: ElectionItem, roundNumber: number, roundId: string, format: 'xlsx' | 'csv' | 'pdf') => {
         setExportingFormat(format)
         try {
-            const response = await api.get(
-                `/admin/export/election/${election.id}?round_id=${roundId}&format=${format}`,
-                { responseType: 'blob' },
-            )
+            const params = new URLSearchParams({ round_id: roundId })
+            let endpoint = `/admin/export/election/${election.id}`
+            let ext = format
+            if (format === 'pdf') {
+                endpoint = `/admin/export/election/${election.id}/pdf`
+                params.set('kop_title', kopForm.kop_title)
+                params.set('kop_subtitle', kopForm.kop_subtitle)
+                params.set('kop_address', kopForm.kop_address)
+                params.set('signer_name', kopForm.signer_name)
+                params.set('signer_role', kopForm.signer_role)
+                params.set('sign_location', kopForm.sign_location)
+                params.set('stamp_text', kopForm.stamp_text)
+            } else {
+                params.set('format', format)
+            }
+
+            const response = await api.get(`${endpoint}?${params.toString()}`, { responseType: 'blob' })
             const url = window.URL.createObjectURL(new Blob([response.data]))
             const link = document.createElement('a')
             link.href = url
-            link.setAttribute('download', `hasil-${election.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-putaran-${roundNumber}.${format}`)
+            const prefix = format === 'pdf' ? 'berita-acara' : 'hasil'
+            link.setAttribute('download', `${prefix}-${election.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-putaran-${roundNumber}.${ext}`)
             document.body.appendChild(link)
             link.click()
             link.remove()
@@ -1288,47 +1389,260 @@ export function ElectionManager({ regions, onNotify, onError }: ElectionManagerP
                                     </div>
                                 )}
 
-                                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                                    <button
-                                        type="button"
-                                        disabled={exportingFormat !== null}
-                                        onClick={() =>
-                                            handleDownloadExport(
-                                                evalModal.election!,
-                                                evalModal.round!.round_number,
-                                                evalModal.round!.id,
-                                                'xlsx',
-                                            )
-                                        }
-                                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
-                                    >
-                                        {exportingFormat === 'xlsx' ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                            <Download className="h-3.5 w-3.5" />
-                                        )}
-                                        {exportingFormat === 'xlsx' ? 'Mengekspor...' : 'Export Excel (.xlsx)'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={exportingFormat !== null}
-                                        onClick={() =>
-                                            handleDownloadExport(
-                                                evalModal.election!,
-                                                evalModal.round!.round_number,
-                                                evalModal.round!.id,
-                                                'csv',
-                                            )
-                                        }
-                                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                                    >
-                                        {exportingFormat === 'csv' ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                            <Download className="h-3.5 w-3.5" />
-                                        )}
-                                        {exportingFormat === 'csv' ? 'Mengekspor...' : 'Export CSV'}
-                                    </button>
+                                <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                                    <div className="flex items-center justify-between">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const next = !showKopSettings
+                                                setShowKopSettings(next)
+                                                if (next) {
+                                                    fetchDocumentSettings()
+                                                }
+                                            }}
+                                            className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                                        >
+                                            {showKopSettings ? 'Sembunyikan Pengaturan Kop Surat & TTD' : 'Atur / Upload Kop Surat, Template, Cap & TTD (PDF)'}
+                                        </button>
+                                    </div>
+
+                                    {showKopSettings && (
+                                        <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950">
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Judul Kop Surat</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.kop_title}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, kop_title: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Subjudul / Wilayah</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.kop_subtitle}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, kop_subtitle: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div className="sm:col-span-2">
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Alamat Sekretariat</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.kop_address}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, kop_address: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Nama Penandatangan</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.signer_name}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, signer_name: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Jabatan Penandatangan</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.signer_role}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, signer_role: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Tempat TTD</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.sign_location}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, sign_location: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">Teks Cap / Stempel (Fallback)</label>
+                                                <input
+                                                    type="text"
+                                                    value={kopForm.stamp_text}
+                                                    onChange={(e) => setKopForm((p) => ({ ...p, stamp_text: e.target.value }))}
+                                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                                />
+                                            </div>
+
+                                            <div className="sm:col-span-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                                                <p className="mb-2 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                                                    Upload Desain Gambar (PNG / JPG — Disarankan Transparan untuk Cap &amp; TTD)
+                                                </p>
+                                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                                                            Desain Kop Surat
+                                                        </label>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/png,image/jpeg,image/webp"
+                                                            onChange={(e) => setDocFiles((p) => ({ ...p, kop_image: e.target.files?.[0] ?? null }))}
+                                                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                                                        />
+                                                        {docPreviews.kop_image_url && (
+                                                            <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+                                                                <a href={docPreviews.kop_image_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                                                                    Lihat kop tersimpan
+                                                                </a>
+                                                                <button type="button" onClick={() => handleSaveDocumentSettings('remove_kop_image')} className="text-rose-600 hover:underline">
+                                                                    Hapus
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                                                            Template Surat (Background A4)
+                                                        </label>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/png,image/jpeg,image/webp"
+                                                            onChange={(e) => setDocFiles((p) => ({ ...p, template_image: e.target.files?.[0] ?? null }))}
+                                                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                                                        />
+                                                        {docPreviews.template_image_url && (
+                                                            <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+                                                                <a href={docPreviews.template_image_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                                                                    Lihat template tersimpan
+                                                                </a>
+                                                                <button type="button" onClick={() => handleSaveDocumentSettings('remove_template_image')} className="text-rose-600 hover:underline">
+                                                                    Hapus
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                                                            Cap / Stempel Digital
+                                                        </label>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/png,image/jpeg,image/webp"
+                                                            onChange={(e) => setDocFiles((p) => ({ ...p, stamp_image: e.target.files?.[0] ?? null }))}
+                                                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                                                        />
+                                                        {docPreviews.stamp_image_url && (
+                                                            <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+                                                                <a href={docPreviews.stamp_image_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                                                                    Lihat cap tersimpan
+                                                                </a>
+                                                                <button type="button" onClick={() => handleSaveDocumentSettings('remove_stamp_image')} className="text-rose-600 hover:underline">
+                                                                    Hapus
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                                                            Tanda Tangan (TTD) Digital
+                                                        </label>
+                                                        <input
+                                                            type="file"
+                                                            accept="image/png,image/jpeg,image/webp"
+                                                            onChange={(e) => setDocFiles((p) => ({ ...p, signature_image: e.target.files?.[0] ?? null }))}
+                                                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                                                        />
+                                                        {docPreviews.signature_image_url && (
+                                                            <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+                                                                <a href={docPreviews.signature_image_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                                                                    Lihat TTD tersimpan
+                                                                </a>
+                                                                <button type="button" onClick={() => handleSaveDocumentSettings('remove_signature_image')} className="text-rose-600 hover:underline">
+                                                                    Hapus
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex justify-end sm:col-span-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={savingKopSettings}
+                                                    onClick={() => handleSaveDocumentSettings()}
+                                                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
+                                                >
+                                                    {savingKopSettings && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                                    <span>{savingKopSettings ? 'Menyimpan...' : 'Simpan Desain Surat'}</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={exportingFormat !== null}
+                                            onClick={() =>
+                                                handleDownloadExport(
+                                                    evalModal.election!,
+                                                    evalModal.round!.round_number,
+                                                    evalModal.round!.id,
+                                                    'pdf',
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+                                        >
+                                            {exportingFormat === 'pdf' ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="h-3.5 w-3.5" />
+                                            )}
+                                            {exportingFormat === 'pdf' ? 'Membuat PDF...' : 'Export PDF (Kop Surat)'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={exportingFormat !== null}
+                                            onClick={() =>
+                                                handleDownloadExport(
+                                                    evalModal.election!,
+                                                    evalModal.round!.round_number,
+                                                    evalModal.round!.id,
+                                                    'xlsx',
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+                                        >
+                                            {exportingFormat === 'xlsx' ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="h-3.5 w-3.5" />
+                                            )}
+                                            {exportingFormat === 'xlsx' ? 'Mengekspor...' : 'Export Excel (.xlsx)'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={exportingFormat !== null}
+                                            onClick={() =>
+                                                handleDownloadExport(
+                                                    evalModal.election!,
+                                                    evalModal.round!.round_number,
+                                                    evalModal.round!.id,
+                                                    'csv',
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                        >
+                                            {exportingFormat === 'csv' ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="h-3.5 w-3.5" />
+                                            )}
+                                            {exportingFormat === 'csv' ? 'Mengekspor...' : 'Export CSV'}
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         )}
